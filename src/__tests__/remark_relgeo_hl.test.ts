@@ -263,6 +263,25 @@ derived:
     expect(diagnostic.location.range.start.line).toBe(8);
   });
 
+  it('keeps service-failure fallback deterministic across repeated transforms', () => {
+    const source = 'objects:\n  panel:\n    type: rect';
+    const options = {
+      languageService: {
+        getSemanticTokens: () => {
+          throw new Error('synthetic token service failure');
+        },
+      },
+    };
+
+    const first = runPlugin(source, options);
+    const second = runPlugin(source, options);
+
+    expect(first.data?.hProperties).toEqual(second.data?.hProperties);
+    expect(first.data?.hChildren).toEqual(second.data?.hChildren);
+    expect(first.data?.hChildren?.[0]?.children?.map((line) => line.children?.[0]?.value))
+      .toEqual(['objects:', '  panel:', '    type: rect']);
+  });
+
   it('allows strict callers to fail on token-service errors', () => {
     expect(() => runPlugin('objects:', {
       failurePolicy: 'strict',
