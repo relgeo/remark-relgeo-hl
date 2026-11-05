@@ -48,7 +48,9 @@ function runPlugin(
 
   const transformer = remarkRelgeoHl({
     ...options,
-    languageService: options.languageService ?? new RelGeoLanguageService(),
+    languageService: options.languageService === undefined
+      ? new RelGeoLanguageService()
+      : options.languageService,
   });
   transformer(tree);
 
@@ -213,6 +215,25 @@ derived:
     expect(node.data).toBeUndefined();
   });
 
+  it('supports explicit fence overrides while preserving the default mapping', () => {
+    const targetTree: Root = {
+      type: 'root',
+      children: [{ type: 'code', lang: 'relgeo', meta: null, value: 'objects:' }],
+    };
+    const nonTargetTree: Root = {
+      type: 'root',
+      children: [{ type: 'code', lang: 'rg', meta: null, value: 'objects:' }],
+    };
+
+    remarkRelgeoHl({ fence: 'relgeo', languageService: null })(targetTree);
+    remarkRelgeoHl({ fence: 'relgeo', languageService: null })(nonTargetTree);
+
+    expect((targetTree.children[0] as any).lang).toBeNull();
+    expect((targetTree.children[0] as any).data.hProperties['data-relgeo-fence']).toBe('relgeo');
+    expect((nonTargetTree.children[0] as any).lang).toBe('rg');
+    expect((nonTargetTree.children[0] as any).data).toBeUndefined();
+  });
+
   it('renders line-based highlighted HTML for animation consumers', () => {
     const sourceLines = [
       { text: 'objects:', lineNumber: 1 },
@@ -263,6 +284,31 @@ derived:
     expect(diagnostic.location.range.start.line).toBe(8);
   });
 
+  it('uses an independent source-preserving lexical fallback when the service is unavailable', () => {
+    const source = 'objects:\n  panel:\n    type: rect';
+    const node = runPlugin(source, { languageService: null });
+    const properties = node.data?.hProperties ?? {};
+    const codeChild = node.data?.hChildren?.[0];
+    const renderedText = codeChild?.children
+      ?.flatMap((line) => line.children ?? [])
+      .filter((child) => child.type === 'text')
+      .map((child) => child.value)
+      .join('');
+
+    expect(properties['data-relgeo-kind']).toBe('highlight-error');
+    expect(properties['data-relgeo-diagnostic']).toContain('Semantic token service unavailable');
+    expect(renderedText).toContain(source);
+    expect(codeChild?.children?.flatMap((line) => line.children ?? [])
+      .some((child) => child.type === 'element')).toBe(false);
+  });
+
+  it('keeps lexical fallback opt-in strictness explicit', () => {
+    expect(() => runPlugin('objects:', {
+      failurePolicy: 'strict',
+      languageService: null,
+    })).toThrowError(expect.objectContaining({ name: 'RemarkRelgeoHlError' }));
+  });
+
   it('keeps service-failure fallback deterministic across repeated transforms', () => {
     const source = 'objects:\n  panel:\n    type: rect';
     const options = {
@@ -291,5 +337,13 @@ derived:
         },
       },
     })).toThrowError(expect.objectContaining({ name: 'RemarkRelgeoHlError' }));
+  });
+
+  it('validates highlighter options while ignoring unknown keys', () => {
+    expect(() => remarkRelgeoHl({ unknownOption: true } as any)).not.toThrow();
+    expect(() => remarkRelgeoHl({ fence: ' ' })).toThrow(TypeError);
+    expect(() => remarkRelgeoHl({ classPrefix: 'not valid' })).toThrow(TypeError);
+    expect(() => remarkRelgeoHl({ failurePolicy: 'sometimes' as any })).toThrow(TypeError);
+    expect(() => remarkRelgeoHl({ languageService: {} as any })).toThrow(TypeError);
   });
 });

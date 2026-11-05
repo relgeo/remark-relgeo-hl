@@ -37,7 +37,7 @@ export interface RemarkRelgeoHlOptions {
   classPrefix?: string;
   fence?: string;
   failurePolicy?: RemarkRelgeoHlFailurePolicy;
-  languageService?: Pick<RelGeoLanguageService, 'getSemanticTokens'>;
+  languageService?: Pick<RelGeoLanguageService, 'getSemanticTokens'> | null;
 }
 
 type AnnotatedCode = Code & {
@@ -71,11 +71,46 @@ function serializeDiagnostic(diagnostic: RemarkRelgeoHlDiagnostic): string {
   return JSON.stringify(diagnostic);
 }
 
-export function remarkRelgeoHl(options: RemarkRelgeoHlOptions = {}) {
+function validateClassPrefix(value: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(value)) {
+    throw new TypeError('classPrefix must be a non-empty CSS class prefix without whitespace.');
+  }
+
+  return value;
+}
+
+function validateOptions(options: RemarkRelgeoHlOptions): {
+  fence: string;
+  classPrefix: string;
+  failurePolicy: RemarkRelgeoHlFailurePolicy;
+} {
   const fence = options.fence ?? 'rg';
-  const classPrefix = options.classPrefix ?? 'relgeo-hl';
-  const languageService = options.languageService ?? new RelGeoLanguageService();
+  if (typeof fence !== 'string' || fence.trim() === '' || /\s/.test(fence)) {
+    throw new TypeError('fence must be a non-empty language identifier without whitespace.');
+  }
+
+  const classPrefix = validateClassPrefix(options.classPrefix ?? 'relgeo-hl');
   const failurePolicy = options.failurePolicy ?? 'tolerant';
+  if (failurePolicy !== 'tolerant' && failurePolicy !== 'strict') {
+    throw new TypeError("failurePolicy must be either 'tolerant' or 'strict'.");
+  }
+
+  if (
+    options.languageService !== undefined
+    && options.languageService !== null
+    && typeof options.languageService.getSemanticTokens !== 'function'
+  ) {
+    throw new TypeError('languageService must expose getSemanticTokens when provided.');
+  }
+
+  return { fence, classPrefix, failurePolicy };
+}
+
+export function remarkRelgeoHl(options: RemarkRelgeoHlOptions = {}) {
+  const { fence, classPrefix, failurePolicy } = validateOptions(options);
+  const languageService = options.languageService === null
+    ? null
+    : options.languageService ?? new RelGeoLanguageService();
 
   return function transformer(tree: Root) {
     visit(tree, 'code', (node) => {
@@ -85,13 +120,25 @@ export function remarkRelgeoHl(options: RemarkRelgeoHlOptions = {}) {
       let semanticLines: RelGeoSemanticLine[] = [];
       let diagnostic: RemarkRelgeoHlDiagnostic | null = null;
 
-      try {
-        semanticLines = languageService.getSemanticTokens(code.value);
-      } catch (error) {
+      if (languageService === null) {
+        diagnostic = createHighlightDiagnostic(
+          new Error('Semantic token service unavailable; using lexical fallback.'),
+          code,
+          fence,
+        );
+      } else {
+        try {
+          semanticLines = languageService.getSemanticTokens(code.value);
+        } catch (error) {
         diagnostic = createHighlightDiagnostic(error, code, fence);
         if (failurePolicy === 'strict') {
           throw new RemarkRelgeoHlError(diagnostic);
         }
+        }
+      }
+
+      if (diagnostic && failurePolicy === 'strict') {
+        throw new RemarkRelgeoHlError(diagnostic);
       }
 
       code.lang = null;

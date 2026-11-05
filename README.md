@@ -44,6 +44,20 @@ objects:
 ```
 ````
 
+The public plugin options are:
+
+| Option | Default | Contract |
+| --- | --- | --- |
+| `fence` | `rg` | Non-empty language identifier; only matching fences are transformed. |
+| `classPrefix` | `relgeo-hl` | Non-empty CSS class prefix without whitespace. |
+| `failurePolicy` | `tolerant` | `tolerant` preserves source with a diagnostic; `strict` throws `RemarkRelgeoHlError`. |
+| `languageService` | a new service instance | Optional semantic token service; pass `null` for the independent source-preserving lexical fallback. |
+
+Unknown option keys are ignored and invalid option values fail deterministically
+when the plugin is created. Reusing one plugin instance is supported. The
+highlighter never invokes the preview renderer or claims that preview
+resolution succeeded.
+
 The plugin preserves the code-oriented shape `pre > code`, wraps each source
 line with `rg-line`, and marks semantic spans with classes such as
 `relgeo-hl__token--keyword` and `relgeo-hl__token--reference`.
