@@ -71,6 +71,17 @@ function serializeDiagnostic(diagnostic: RemarkRelgeoHlDiagnostic): string {
   return JSON.stringify(diagnostic);
 }
 
+function requestSemanticLines(
+  languageService: Pick<RelGeoLanguageService, 'getSemanticTokens'>,
+  source: string,
+): RelGeoSemanticLine[] {
+  const semanticLines = languageService.getSemanticTokens(source);
+  if (!Array.isArray(semanticLines)) {
+    throw new Error('Semantic token service returned an invalid token response.');
+  }
+  return semanticLines;
+}
+
 function validateClassPrefix(value: string): string {
   if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(value)) {
     throw new TypeError('classPrefix must be a non-empty CSS class prefix without whitespace.');
@@ -128,7 +139,7 @@ export function remarkRelgeoHl(options: RemarkRelgeoHlOptions = {}) {
         );
       } else {
         try {
-          semanticLines = languageService.getSemanticTokens(code.value);
+          semanticLines = requestSemanticLines(languageService, code.value);
         } catch (error) {
         diagnostic = createHighlightDiagnostic(error, code, fence);
         if (failurePolicy === 'strict') {

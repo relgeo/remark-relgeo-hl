@@ -25,6 +25,11 @@ type HighlightedCodeNode = {
   };
 };
 
+function textContent(node: HighlightedChild): string {
+  if (node.type === 'text') return node.value ?? '';
+  return (node.children ?? []).map(textContent).join('');
+}
+
 function runPlugin(
   source: string,
   options: Parameters<typeof remarkRelgeoHl>[0] = {},
@@ -289,11 +294,7 @@ derived:
     const node = runPlugin(source, { languageService: null });
     const properties = node.data?.hProperties ?? {};
     const codeChild = node.data?.hChildren?.[0];
-    const renderedText = codeChild?.children
-      ?.flatMap((line) => line.children ?? [])
-      .filter((child) => child.type === 'text')
-      .map((child) => child.value)
-      .join('');
+    const renderedText = codeChild?.children?.map(textContent).join('');
 
     expect(properties['data-relgeo-kind']).toBe('highlight-error');
     expect(properties['data-relgeo-diagnostic']).toContain('Semantic token service unavailable');
@@ -326,6 +327,84 @@ derived:
     expect(first.data?.hChildren).toEqual(second.data?.hChildren);
     expect(first.data?.hChildren?.[0]?.children?.map((line) => line.children?.[0]?.value))
       .toEqual(['objects:', '  panel:', '    type: rect']);
+  });
+
+  it('ignores malformed token spans without losing source or creating unsafe classes', () => {
+    const source = 'objects: <unsafe & value>';
+    const node = runPlugin(source, {
+      languageService: {
+        getSemanticTokens: () => [{
+          line: 0,
+          tokens: [
+            { start: -1, end: 99, kind: '"><img src=x onerror=alert(1)>' },
+            { start: 0, end: 8, kind: 'container-keyword' },
+            { start: 4, end: 14, kind: 'identifier' },
+          ],
+        }],
+      } as any,
+    });
+
+    const codeChild = node.data?.hChildren?.[0];
+    const renderedText = codeChild?.children?.map(textContent).join('');
+
+    expect(renderedText).toBe(source);
+    expect(JSON.stringify(codeChild)).not.toContain('onerror');
+    expect(codeChild?.children?.[0]?.children?.some(
+      (child) => child.type === 'element' && child.properties?.dataTokenKind === 'container-keyword',
+    )).toBe(true);
+  });
+
+  it('preserves unsupported source and whitespace when the service returns no tokens', () => {
+    const source = 'unsupported: "<script>"  \n\n  trailing  ';
+    const node = runPlugin(source, {
+      languageService: {
+        getSemanticTokens: () => [],
+      },
+    });
+
+    const codeChild = node.data?.hChildren?.[0];
+    const renderedText = codeChild?.children
+      ?.flatMap((line) => line.children ?? [])
+      .filter((child) => child.type === 'text')
+      .map((child) => child.value)
+      .join('');
+
+    expect(renderedText).toBe(source);
+    expect(codeChild?.children).toHaveLength(3);
+    expect(codeChild?.children?.every((line) => line.children?.every(
+      (child) => child.type === 'text',
+    ))).toBe(true);
+  });
+
+  it('turns an invalid service response into a source-preserving diagnostic fallback', () => {
+    const source = 'objects:\n  panel:\n    type: rect';
+    const node = runPlugin(source, {
+      languageService: {
+        getSemanticTokens: () => null as any,
+      },
+    });
+
+    const codeChild = node.data?.hChildren?.[0];
+    expect(codeChild?.children?.map(textContent).join('')).toBe(source);
+    expect(node.data?.hProperties?.['data-relgeo-kind']).toBe('highlight-error');
+    expect(node.data?.hProperties?.['data-relgeo-diagnostic']).toContain(
+      'invalid token response',
+    );
+  });
+
+  it('escapes source and ignores invalid token kinds in direct HTML output', () => {
+    const html = buildHighlightedHtml(
+      [{ text: '<script> & "quoted"', lineNumber: 1 }],
+      [{
+        line: 0,
+        tokens: [{ start: 0, end: 8, kind: '"><script>' as any }],
+      }],
+      'relgeo-hl',
+    );
+
+    expect(html).toContain('&lt;script&gt; &amp; &quot;quoted&quot;');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('onerror');
   });
 
   it('allows strict callers to fail on token-service errors', () => {
